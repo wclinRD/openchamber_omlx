@@ -425,6 +425,7 @@ host.onReady(async (context) => {
   let lastHeight = -1;
   new ResizeObserver(() => {
     const height = Math.ceil(root.getBoundingClientRect().height);
+    if (height < 1) return;
     if (height === lastHeight) return;
     lastHeight = height;
     void host.setHeight(height).catch(() => undefined);
