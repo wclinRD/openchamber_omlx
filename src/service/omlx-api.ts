@@ -89,6 +89,10 @@ export class OmlxApi {
     return this.fetchJson(`/admin/api/models/${encodeURIComponent(modelId)}/requests/${encodeURIComponent(requestId)}/abort`);
   }
 
+  public unloadModel(modelId: string): Promise<unknown> {
+    return this.postJson(`/admin/api/models/${encodeURIComponent(modelId)}/unload`);
+  }
+
   public clearSsdCache(): Promise<unknown> {
     return this.postJson('/admin/api/ssd-cache/clear');
   }

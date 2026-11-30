@@ -119,6 +119,28 @@ async function handleAbort(req: http.IncomingMessage, res: http.ServerResponse):
   });
 }
 
+async function handleUnloadModel(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const bodyChunks: Buffer[] = [];
+  req.on('data', (chunk) => bodyChunks.push(chunk));
+  req.on('end', async () => {
+    try {
+      const body = JSON.parse(Buffer.concat(bodyChunks).toString('utf8'));
+      const modelId = body.modelId;
+      if (!modelId) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'modelId required' }));
+        return;
+      }
+      const result = await api.unloadModel(modelId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, body: result }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+  });
+}
+
 async function handleStop(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   hasActiveClients = false;
   stopSampling();
@@ -181,6 +203,11 @@ server = http.createServer((req, res) => {
 
   if (path === '/stop') {
     handleStop(req, res);
+    return;
+  }
+
+  if (path === '/model/unload') {
+    handleUnloadModel(req, res);
     return;
   }
 

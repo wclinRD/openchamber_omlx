@@ -207,7 +207,7 @@ let prefillStatus: StatusInfo | null = null;
 let generatingStatus: StatusInfo | null = null;
 let memoryStatus: MemoryStatusInfo | null = null;
 let runtimeCacheStatus: RuntimeCacheObservability | null = null;
-let cacheClearMessage: string | null = null;
+let actionMessage: string | null = null;
 let currentStatus: Snapshot | null = null;
 
 function currentModel(): string {
@@ -437,49 +437,95 @@ function render(snapshot: Snapshot): void {
     cacheSection.append(rowCache);
 
     const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
+    actions.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:nowrap;';
+
+    const buttonStyle = 'padding:3px 10px;font-size:11px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;white-space:nowrap;';
+
+    const unloadBtn = document.createElement('button');
+    unloadBtn.style.cssText = buttonStyle;
+    unloadBtn.textContent = 'Unload';
+    unloadBtn.addEventListener('click', () => unloadModel());
+    actions.append(unloadBtn);
 
     const clearSsdBtn = document.createElement('button');
-    clearSsdBtn.style.cssText = 'padding:4px 12px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;';
+    clearSsdBtn.style.cssText = buttonStyle;
     clearSsdBtn.textContent = 'Clear SSD Cache';
     clearSsdBtn.addEventListener('click', () => clearCacheSSD());
     actions.append(clearSsdBtn);
 
     const clearHotBtn = document.createElement('button');
-    clearHotBtn.style.cssText = 'padding:4px 12px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;';
+    clearHotBtn.style.cssText = buttonStyle;
     clearHotBtn.textContent = 'Clear Hot Cache';
     clearHotBtn.addEventListener('click', () => clearCacheHot());
     actions.append(clearHotBtn);
 
     cacheSection.append(actions);
 
-    if (cacheClearMessage) {
-      const color = cacheClearMessage.startsWith('Failed') ? 'var(--oc-error)' : 'var(--oc-success)';
-      const msg = el('div', '', cacheClearMessage, []);
+    if (actionMessage) {
+      const color = /^(Failed|No loaded)/.test(actionMessage) ? 'var(--oc-error)' : 'var(--oc-success)';
+      const msg = el('div', '', actionMessage, []);
       msg.style.cssText = `margin-top:8px;font-size:12px;color:${color};`;
       cacheSection.append(msg);
-      cacheClearMessage = null;
+      actionMessage = null;
     }
 
     root!.append(cacheSection);
   }
 }
 
+function parseServiceBody(res: { status: number; body: string }): any {
+  try {
+    return JSON.parse(res.body);
+  } catch {
+    return null;
+  }
+}
+
+async function unloadModel(): Promise<void> {
+  const modelId = currentStatus?.omlx.active_models?.[0]?.id;
+  if (!modelId) {
+    actionMessage = 'No loaded model to unload.';
+    return;
+  }
+  try {
+    const res = await host.serviceRequest({ method: 'POST', path: '/model/unload', body: JSON.stringify({ modelId }) });
+    const payload = parseServiceBody(res);
+    if (res.status === 200 && payload?.ok) {
+      const inner = payload.body;
+      actionMessage = inner?.status === 'unloading' ? `Unloading ${modelId}...` : `Unloaded ${modelId}.`;
+    } else {
+      actionMessage = `Failed to unload: ${payload?.error ?? `status ${res.status}`}`;
+    }
+  } catch (err) {
+    actionMessage = `Failed to unload: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
 async function clearCacheSSD(): Promise<void> {
   try {
-    await host.serviceRequest({ method: 'POST', path: '/cache/clear-ssd' });
-    cacheClearMessage = 'SSD cache cleared.';
+    const res = await host.serviceRequest({ method: 'POST', path: '/cache/clear-ssd' });
+    const payload = parseServiceBody(res);
+    if (res.status === 200 && payload?.ok) {
+      actionMessage = 'SSD cache cleared.';
+    } else {
+      actionMessage = `Failed to clear SSD cache: ${payload?.error ?? `status ${res.status}`}`;
+    }
   } catch (err) {
-    cacheClearMessage = `Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}`;
+    actionMessage = `Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
 async function clearCacheHot(): Promise<void> {
   try {
-    await host.serviceRequest({ method: 'POST', path: '/cache/clear-hot' });
-    cacheClearMessage = 'Hot cache cleared.';
+    const res = await host.serviceRequest({ method: 'POST', path: '/cache/clear-hot' });
+    const payload = parseServiceBody(res);
+    if (res.status === 200 && payload?.ok) {
+      actionMessage = 'Hot cache cleared.';
+    } else {
+      actionMessage = `Failed to clear Hot cache: ${payload?.error ?? `status ${res.status}`}`;
+    }
   } catch (err) {
-    cacheClearMessage = `Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}`;
+    actionMessage = `Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
