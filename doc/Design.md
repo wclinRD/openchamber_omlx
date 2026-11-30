@@ -226,8 +226,9 @@ export interface OmlxWaitingStatus {
   - **系統三行**：CPU（進度條 `var(--oc-info)`）、Memory（進度條 `var(--oc-success)`，格式「已用 / 總容量 · 記憶體使用率」）、Network（數值，無進度條）。
   - **oMLX 四行**：Model、Prefill（進度條）、Generate、Pressure（進度條）。
 - **高度與捲動設定**：
-  - `package.json` 中 `statusSection.height` 設為 `180`。
-  - 行間距 `gap` 設為 `4px`，`.line` 最小高度 `12px`（OpenChamber 行因圖表 `height: 18px` 保持 18px），並在各行之間加上 `margin-bottom: 3px` 以增加垂直間距。總共 8 行，容納所有數據而不產生捲動；`statusSection.height` 設為 `120`。
+  - `package.json` 中 `statusSection.height` 設為 `180`（預留空間，避免首次渲染或動態調整前的子像素裁切）。實際內容高度約 157px：OpenChamber 行 18px + 7 行 × 16.8px + 間距，含行間 margin-bottom: 3px。
+  - 行間距 `gap` 設為 `4px`，`.line` 最小高度 `12px`（OpenChamber 行因圖表 `height: 18px` 保持 18px），並在各行之間加上 `margin-bottom: 3px` 以增加垂直間距。總共 8 行，動態計算後不會產生捲動。
+  - `status/main.ts` 以 `ResizeObserver` 監聽 `root` 實際內容高度，呼叫 `host.setHeight(height)` 讓 host 依內容自動調整框架高度（`height < 1` 時略過，避免初始空 root 把框架縮到最小）。host 依 `clampStatusSectionHeight` 限制在 24–480px；超過 480px 時頁面於框架內捲動。
 
 ---
 

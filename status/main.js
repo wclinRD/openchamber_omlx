@@ -304,4 +304,4 @@ ${Ar}`;ve();no();var tn=0,_e=(e,r)=>{let n=document.createElementNS("http://www.
   .meter-fill-cpu { background: var(--oc-info); }
   .meter-fill-memory { background: var(--oc-primary); }
   .meter-fill-pressure { background: var(--oc-warning); }
-`;document.head.append(Ir);io.onReady(async(e)=>{Wt(e,document.documentElement);let{startPolling:r}=await Promise.resolve().then(() => (no(),hr));r(io,W,(i)=>{nn(i),ln(i)},dn).refresh();let a=-1;new ResizeObserver(()=>{let i=Math.ceil(W.getBoundingClientRect().height);if(i===a)return;a=i,io.setHeight(i).catch(()=>{return})}).observe(W)});
+`;document.head.append(Ir);io.onReady(async(e)=>{Wt(e,document.documentElement);let{startPolling:r}=await Promise.resolve().then(() => (no(),hr));r(io,W,(i)=>{nn(i),ln(i)},dn).refresh();let a=-1;new ResizeObserver(()=>{let i=Math.ceil(W.getBoundingClientRect().height);if(i<1)return;if(i===a)return;a=i,io.setHeight(i).catch(()=>{return})}).observe(W)});
