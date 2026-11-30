@@ -425,7 +425,7 @@ function render(snapshot: Snapshot): void {
   // Runtime Cache Observability
   if (runtimeCacheStatus) {
     const cacheSection = document.createElement('div');
-    cacheSection.style.cssText = 'margin-top:12px;border-top:1px solid var(--oc-border);padding-top:8px;';
+    cacheSection.style.cssText = 'margin-top:8px;';
 
     const rowCache = document.createElement('div');
     rowCache.className = 'line';
