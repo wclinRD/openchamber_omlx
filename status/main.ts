@@ -207,6 +207,7 @@ let prefillStatus: StatusInfo | null = null;
 let generatingStatus: StatusInfo | null = null;
 let memoryStatus: MemoryStatusInfo | null = null;
 let runtimeCacheStatus: RuntimeCacheObservability | null = null;
+let cacheClearMessage: string | null = null;
 let currentStatus: Snapshot | null = null;
 
 function currentModel(): string {
@@ -426,24 +427,14 @@ function render(snapshot: Snapshot): void {
     const cacheSection = document.createElement('div');
     cacheSection.style.cssText = 'margin-top:12px;border-top:1px solid var(--oc-border);padding-top:8px;';
 
-    const header = el('div', '', 'Runtime Cache', [
-      el('span', 'value', `SSD ${formatBytes(runtimeCacheStatus.total_size_bytes)} / ${formatBytes(runtimeCacheStatus.disk_max_bytes)} · ${runtimeCacheStatus.total_num_files} files`),
-    ]);
-    cacheSection.append(header);
-
-    const modelsGrid = document.createElement('div');
-    modelsGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:8px;';
-    for (const m of runtimeCacheStatus.models) {
-      const card = document.createElement('div');
-      card.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:var(--oc-radius);background:color-mix(in srgb,var(--oc-fg) 4%,transparent);';
-      card.append(
-        el('div', '', m.id, []),
-        el('div', '', `${m.block_size} tks · ${m.indexed_blocks} blocks`),
-        el('div', '', `${m.num_files} files · ${formatBytes(m.total_size_bytes)}`)
-      );
-      modelsGrid.append(card);
-    }
-    cacheSection.append(modelsGrid);
+    const rowCache = document.createElement('div');
+    rowCache.className = 'line';
+    rowCache.append(
+      el('span', 'what', 'Cache'),
+      el('div', 'meter-empty'),
+      el('span', 'value', `SSD ${formatBytes(runtimeCacheStatus.total_size_bytes)} / ${formatBytes(runtimeCacheStatus.disk_max_bytes)} · ${runtimeCacheStatus.total_num_files} files`)
+    );
+    cacheSection.append(rowCache);
 
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
@@ -461,6 +452,15 @@ function render(snapshot: Snapshot): void {
     actions.append(clearHotBtn);
 
     cacheSection.append(actions);
+
+    if (cacheClearMessage) {
+      const color = cacheClearMessage.startsWith('Failed') ? 'var(--oc-error)' : 'var(--oc-success)';
+      const msg = el('div', '', cacheClearMessage, []);
+      msg.style.cssText = `margin-top:8px;font-size:12px;color:${color};`;
+      cacheSection.append(msg);
+      cacheClearMessage = null;
+    }
+
     root!.append(cacheSection);
   }
 }
@@ -468,18 +468,18 @@ function render(snapshot: Snapshot): void {
 async function clearCacheSSD(): Promise<void> {
   try {
     await host.serviceRequest({ method: 'POST', path: '/cache/clear-ssd' });
-    root!.innerHTML += `\n<span style="color:var(--oc-success)">SSD cache cleared.</span>`;
+    cacheClearMessage = 'SSD cache cleared.';
   } catch (err) {
-    root!.innerHTML += `\n<span style="color:var(--oc-error)">Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}</span>`;
+    cacheClearMessage = `Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
 async function clearCacheHot(): Promise<void> {
   try {
     await host.serviceRequest({ method: 'POST', path: '/cache/clear-hot' });
-    root!.innerHTML += `\n<span style="color:var(--oc-success)">Hot cache cleared.</span>`;
+    cacheClearMessage = 'Hot cache cleared.';
   } catch (err) {
-    root!.innerHTML += `\n<span style="color:var(--oc-error)">Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}</span>`;
+    cacheClearMessage = `Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 

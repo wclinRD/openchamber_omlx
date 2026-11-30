@@ -54,6 +54,24 @@ export class OmlxApi {
     return res.json() as Promise<T>;
   }
 
+  private async postJson(path: string): Promise<unknown> {
+    const res = await fetch(this.url(path), {
+      method: 'POST',
+      headers: {
+        Authorization: this.authHeader,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      if (res.status === 401) {
+        this.authErrorCount++;
+      }
+      throw new Error(`oMLX Admin API ${path} failed: ${res.status} ${body}`);
+    }
+    return res.json();
+  }
+
   public getActivity(): Promise<OmlxActivityStats> {
     return this.fetchJson<OmlxActivityStats>('/admin/api/activity');
   }
@@ -72,11 +90,11 @@ export class OmlxApi {
   }
 
   public clearSsdCache(): Promise<unknown> {
-    return this.fetchJson('/admin/api/ssd-cache/clear');
+    return this.postJson('/admin/api/ssd-cache/clear');
   }
 
   public clearHotCache(): Promise<unknown> {
-    return this.fetchJson('/admin/api/hot-cache/clear');
+    return this.postJson('/admin/api/hot-cache/clear');
   }
 
   public get authError(): boolean {
