@@ -432,7 +432,7 @@ function render(snapshot: Snapshot): void {
     rowCache.append(
       el('span', 'what', 'Cache'),
       el('div', 'meter-empty'),
-      el('span', 'value', `SSD ${formatBytes(runtimeCacheStatus.total_size_bytes)} / ${formatBytes(runtimeCacheStatus.disk_max_bytes)} · ${runtimeCacheStatus.total_num_files} files`)
+      el('span', 'value', `SSD ${formatBytes(runtimeCacheStatus.total_size_bytes)} / ${formatBytes(runtimeCacheStatus.disk_max_bytes)}`)
     );
     cacheSection.append(rowCache);
 
