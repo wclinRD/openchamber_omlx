@@ -1,5 +1,5 @@
 // oMLX Monitor Status Section UI
-import { connectHost } from '@openchamber/sdk';
+import { connectHost, type GuestStatusControl } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 
 import { PollFailure, FAILURE_TEXT, startPolling } from '../src/shared/client.ts';
@@ -202,6 +202,16 @@ const formatSpeed = (bytesPerSecond: number): string => {
 const host = connectHost();
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root');
+
+host.onStatusControl((event) => {
+  if (event.id === 'header-unload') void unloadModel();
+});
+
+let statusControlsSupported = false;
+let statusControlsActive = false;
+let publishedControls: string | null = null;
+let publishingControls: string | null = null;
+let started = false;
 
 let prefillStatus: StatusInfo | null = null;
 let generatingStatus: StatusInfo | null = null;
@@ -441,11 +451,15 @@ function render(snapshot: Snapshot): void {
 
     const buttonStyle = 'padding:3px 10px;font-size:11px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;white-space:nowrap;';
 
-    const unloadBtn = document.createElement('button');
-    unloadBtn.style.cssText = buttonStyle;
-    unloadBtn.textContent = 'Unload';
-    unloadBtn.addEventListener('click', () => unloadModel());
-    actions.append(unloadBtn);
+    if (!statusControlsActive) {
+      const unloadBtn = document.createElement('button');
+      unloadBtn.style.cssText = buttonStyle;
+      unloadBtn.textContent = 'Unload';
+      unloadBtn.disabled = !currentStatus?.omlx.active_models?.length;
+      unloadBtn.style.opacity = unloadBtn.disabled ? '0.5' : '1';
+      unloadBtn.addEventListener('click', () => unloadModel());
+      actions.append(unloadBtn);
+    }
 
     const clearSsdBtn = document.createElement('button');
     clearSsdBtn.style.cssText = buttonStyle;
@@ -485,6 +499,7 @@ async function unloadModel(): Promise<void> {
   const modelId = currentStatus?.omlx.active_models?.[0]?.id;
   if (!modelId) {
     actionMessage = 'No loaded model to unload.';
+    rerenderIfPossible();
     return;
   }
   try {
@@ -498,6 +513,8 @@ async function unloadModel(): Promise<void> {
     }
   } catch (err) {
     actionMessage = `Failed to unload: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    rerenderIfPossible();
   }
 }
 
@@ -512,6 +529,8 @@ async function clearCacheSSD(): Promise<void> {
     }
   } catch (err) {
     actionMessage = `Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    rerenderIfPossible();
   }
 }
 
@@ -526,6 +545,8 @@ async function clearCacheHot(): Promise<void> {
     }
   } catch (err) {
     actionMessage = `Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    rerenderIfPossible();
   }
 }
 
@@ -567,12 +588,52 @@ style.textContent = `
 `;
 document.head.append(style);
 
+const rerenderIfPossible = (): void => {
+  if (currentStatus) render(currentStatus);
+};
+
+const publishStatusControls = (): void => {
+  if (!statusControlsSupported) return;
+  const controls: GuestStatusControl[] = [
+    { kind: 'button', id: 'header-unload', label: 'Unload', disabled: !currentStatus?.omlx.active_models?.length },
+  ];
+  const signature = JSON.stringify(controls);
+  if (signature === publishedControls || signature === publishingControls) return;
+  publishingControls = signature;
+  void host.setStatusControls(controls).then(() => {
+    if (publishingControls !== signature) return;
+    publishingControls = null;
+    publishedControls = signature;
+    statusControlsActive = true;
+    rerenderIfPossible();
+  }).catch(() => {
+    if (publishingControls !== signature) return;
+    publishingControls = null;
+    statusControlsActive = false;
+    publishedControls = null;
+    rerenderIfPossible();
+  });
+};
+
 host.onReady(async (context) => {
   applyHostReady(context, document.documentElement);
+  const nextStatusControls = context.features?.statusControls === true;
+  if (statusControlsSupported !== nextStatusControls) {
+    statusControlsSupported = nextStatusControls;
+    statusControlsActive = false;
+    publishedControls = null;
+    publishingControls = null;
+  }
+  if (started) {
+    publishStatusControls();
+    return;
+  }
+  started = true;
   const { startPolling } = await import('../src/shared/client.ts');
   const pollController = startPolling(host, root, (snapshot) => {
     refreshStatus(snapshot);
     render(snapshot);
+    publishStatusControls();
   }, showFailure);
 
   void pollController.refresh();
@@ -585,4 +646,15 @@ host.onReady(async (context) => {
     lastHeight = height;
     void host.setHeight(height).catch(() => undefined);
   }).observe(root);
+
+  publishStatusControls();
+});
+
+host.onDirectory(() => {
+  // A project change retires the host's header controls; publish them again.
+  publishedControls = null;
+  publishingControls = null;
+  statusControlsActive = false;
+  publishStatusControls();
+  rerenderIfPossible();
 });
