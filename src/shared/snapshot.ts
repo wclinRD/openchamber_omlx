@@ -128,6 +128,51 @@ export interface OmlxSnapshotSummary {
   models_loaded: number;
 }
 
+export interface RuntimeCacheModelStats {
+  id: string;
+  block_size: number;
+  indexed_blocks: number;
+  indexed_blocks_display: string;
+  has_sub_block_cache: boolean;
+  num_files: number;
+  total_size_bytes: number;
+  max_size_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  saves: number;
+  saves_persisted: number;
+  loads: number;
+  errors: number;
+  ssd_write_drops: number;
+  ssd_inline_write_fallbacks: number;
+  evict_unlink_failures: number;
+  hot_cache_hits: number;
+  hot_cache_evictions: number;
+  hot_cache_promotions: number;
+  hot_cache_promotion_failures: number;
+  gdn_checkpoint_loads: number;
+  gdn_checkpoint_walkbacks: number;
+}
+
+export interface RuntimeCacheObservability {
+  base_path: string;
+  ssd_cache_dir: string;
+  ssd_cache_unavailable: boolean;
+  response_state_dir: string;
+  total_num_files: number;
+  total_size_bytes: number;
+  effective_block_sizes: number[];
+  disk_max_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  models: RuntimeCacheModelStats[];
+}
+
 export interface OmlxServerStatus {
   host: string;
   port: number;
@@ -144,6 +189,7 @@ export interface OmlxServerStatus {
     hard_formatted: string;
     pressure_level: string;
   };
+  runtime_cache?: RuntimeCacheObservability;
 }
 
 export interface Warning {

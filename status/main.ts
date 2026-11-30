@@ -1,5 +1,5 @@
 // oMLX Monitor Status Section UI
-import { connectHost } from '@openchamber/sdk';
+import { connectHost, type GuestStatusControl } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 
 import { PollFailure, FAILURE_TEXT, startPolling } from '../src/shared/client.ts';
@@ -52,6 +52,51 @@ interface OmlxSnapshotSummary {
   models_loaded: number;
 }
 
+interface RuntimeCacheModelStats {
+  id: string;
+  block_size: number;
+  indexed_blocks: number;
+  indexed_blocks_display: string;
+  has_sub_block_cache: boolean;
+  num_files: number;
+  total_size_bytes: number;
+  max_size_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  saves: number;
+  saves_persisted: number;
+  loads: number;
+  errors: number;
+  ssd_write_drops: number;
+  ssd_inline_write_fallbacks: number;
+  evict_unlink_failures: number;
+  hot_cache_hits: number;
+  hot_cache_evictions: number;
+  hot_cache_promotions: number;
+  hot_cache_promotion_failures: number;
+  gdn_checkpoint_loads: number;
+  gdn_checkpoint_walkbacks: number;
+}
+
+interface RuntimeCacheObservability {
+  base_path: string;
+  ssd_cache_dir: string;
+  ssd_cache_unavailable: boolean;
+  response_state_dir: string;
+  total_num_files: number;
+  total_size_bytes: number;
+  effective_block_sizes: number[];
+  disk_max_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  models: RuntimeCacheModelStats[];
+}
+
 interface OmlxServerStatus {
   host: string;
   port: number;
@@ -68,6 +113,7 @@ interface OmlxServerStatus {
     hard_formatted: string;
     pressure_level: string;
   };
+  runtime_cache?: RuntimeCacheObservability;
 }
 
 interface SystemStats {
@@ -157,9 +203,21 @@ const host = connectHost();
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root');
 
+host.onStatusControl((event) => {
+  if (event.id === 'header-unload') void unloadModel();
+});
+
+let statusControlsSupported = false;
+let statusControlsActive = false;
+let publishedControls: string | null = null;
+let publishingControls: string | null = null;
+let started = false;
+
 let prefillStatus: StatusInfo | null = null;
 let generatingStatus: StatusInfo | null = null;
 let memoryStatus: MemoryStatusInfo | null = null;
+let runtimeCacheStatus: RuntimeCacheObservability | null = null;
+let actionMessage: string | null = null;
 let currentStatus: Snapshot | null = null;
 
 function currentModel(): string {
@@ -186,6 +244,7 @@ function refreshStatus(snapshot: Snapshot): void {
   const modelStatuses = snapshot.omlx.active_models;
   prefillStatus = null;
   generatingStatus = null;
+  runtimeCacheStatus = snapshot.omlx.runtime_cache || null;
 
   for (const m of modelStatuses) {
     if (!prefillStatus && m.prefilling.length > 0) {
@@ -372,6 +431,123 @@ function render(snapshot: Snapshot): void {
     rowOmlxMem.append(el('span', 'what', 'Pressure'), omlxMemMeter, omlxMemText);
     root!.append(rowOmlxMem);
   }
+
+  // Runtime Cache Observability
+  if (runtimeCacheStatus) {
+    const cacheSection = document.createElement('div');
+    cacheSection.style.cssText = 'margin-top:8px;';
+
+    const rowCache = document.createElement('div');
+    rowCache.className = 'line';
+    rowCache.append(
+      el('span', 'what', 'Cache'),
+      el('div', 'meter-empty'),
+      el('span', 'value', `SSD ${formatBytes(runtimeCacheStatus.total_size_bytes)} / ${formatBytes(runtimeCacheStatus.disk_max_bytes)}`)
+    );
+    cacheSection.append(rowCache);
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;justify-content:center;gap:8px;margin-top:8px;flex-wrap:nowrap;';
+
+    const buttonStyle = 'padding:3px 10px;font-size:11px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;white-space:nowrap;';
+
+    if (!statusControlsActive) {
+      const unloadBtn = document.createElement('button');
+      unloadBtn.style.cssText = buttonStyle;
+      unloadBtn.textContent = 'Unload';
+      unloadBtn.disabled = !currentStatus?.omlx.active_models?.length;
+      unloadBtn.style.opacity = unloadBtn.disabled ? '0.5' : '1';
+      unloadBtn.addEventListener('click', () => unloadModel());
+      actions.append(unloadBtn);
+    }
+
+    const clearSsdBtn = document.createElement('button');
+    clearSsdBtn.style.cssText = buttonStyle;
+    clearSsdBtn.textContent = 'Clear SSD Cache';
+    clearSsdBtn.addEventListener('click', () => clearCacheSSD());
+    actions.append(clearSsdBtn);
+
+    const clearHotBtn = document.createElement('button');
+    clearHotBtn.style.cssText = buttonStyle;
+    clearHotBtn.textContent = 'Clear Hot Cache';
+    clearHotBtn.addEventListener('click', () => clearCacheHot());
+    actions.append(clearHotBtn);
+
+    cacheSection.append(actions);
+
+    if (actionMessage) {
+      const color = /^(Failed|No loaded)/.test(actionMessage) ? 'var(--oc-error)' : 'var(--oc-success)';
+      const msg = el('div', '', actionMessage, []);
+      msg.style.cssText = `margin-top:8px;font-size:12px;color:${color};`;
+      cacheSection.append(msg);
+      actionMessage = null;
+    }
+
+    root!.append(cacheSection);
+  }
+}
+
+function parseServiceBody(res: { status: number; body: string }): any {
+  try {
+    return JSON.parse(res.body);
+  } catch {
+    return null;
+  }
+}
+
+async function unloadModel(): Promise<void> {
+  const modelId = currentStatus?.omlx.active_models?.[0]?.id;
+  if (!modelId) {
+    actionMessage = 'No loaded model to unload.';
+    rerenderIfPossible();
+    return;
+  }
+  try {
+    const res = await host.serviceRequest({ method: 'POST', path: '/model/unload', body: JSON.stringify({ modelId }) });
+    const payload = parseServiceBody(res);
+    if (res.status === 200 && payload?.ok) {
+      const inner = payload.body;
+      actionMessage = inner?.status === 'unloading' ? `Unloading ${modelId}...` : `Unloaded ${modelId}.`;
+    } else {
+      actionMessage = `Failed to unload: ${payload?.error ?? `status ${res.status}`}`;
+    }
+  } catch (err) {
+    actionMessage = `Failed to unload: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    rerenderIfPossible();
+  }
+}
+
+async function clearCacheSSD(): Promise<void> {
+  try {
+    const res = await host.serviceRequest({ method: 'POST', path: '/cache/clear-ssd' });
+    const payload = parseServiceBody(res);
+    if (res.status === 200 && payload?.ok) {
+      actionMessage = 'SSD cache cleared.';
+    } else {
+      actionMessage = `Failed to clear SSD cache: ${payload?.error ?? `status ${res.status}`}`;
+    }
+  } catch (err) {
+    actionMessage = `Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    rerenderIfPossible();
+  }
+}
+
+async function clearCacheHot(): Promise<void> {
+  try {
+    const res = await host.serviceRequest({ method: 'POST', path: '/cache/clear-hot' });
+    const payload = parseServiceBody(res);
+    if (res.status === 200 && payload?.ok) {
+      actionMessage = 'Hot cache cleared.';
+    } else {
+      actionMessage = `Failed to clear Hot cache: ${payload?.error ?? `status ${res.status}`}`;
+    }
+  } catch (err) {
+    actionMessage = `Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    rerenderIfPossible();
+  }
 }
 
 function showFailure(failure: PollFailure): void {
@@ -412,12 +588,52 @@ style.textContent = `
 `;
 document.head.append(style);
 
+const rerenderIfPossible = (): void => {
+  if (currentStatus) render(currentStatus);
+};
+
+const publishStatusControls = (): void => {
+  if (!statusControlsSupported) return;
+  const controls: GuestStatusControl[] = [
+    { kind: 'button', id: 'header-unload', label: 'Unload', disabled: !currentStatus?.omlx.active_models?.length },
+  ];
+  const signature = JSON.stringify(controls);
+  if (signature === publishedControls || signature === publishingControls) return;
+  publishingControls = signature;
+  void host.setStatusControls(controls).then(() => {
+    if (publishingControls !== signature) return;
+    publishingControls = null;
+    publishedControls = signature;
+    statusControlsActive = true;
+    rerenderIfPossible();
+  }).catch(() => {
+    if (publishingControls !== signature) return;
+    publishingControls = null;
+    statusControlsActive = false;
+    publishedControls = null;
+    rerenderIfPossible();
+  });
+};
+
 host.onReady(async (context) => {
   applyHostReady(context, document.documentElement);
+  const nextStatusControls = context.features?.statusControls === true;
+  if (statusControlsSupported !== nextStatusControls) {
+    statusControlsSupported = nextStatusControls;
+    statusControlsActive = false;
+    publishedControls = null;
+    publishingControls = null;
+  }
+  if (started) {
+    publishStatusControls();
+    return;
+  }
+  started = true;
   const { startPolling } = await import('../src/shared/client.ts');
   const pollController = startPolling(host, root, (snapshot) => {
     refreshStatus(snapshot);
     render(snapshot);
+    publishStatusControls();
   }, showFailure);
 
   void pollController.refresh();
@@ -430,4 +646,15 @@ host.onReady(async (context) => {
     lastHeight = height;
     void host.setHeight(height).catch(() => undefined);
   }).observe(root);
+
+  publishStatusControls();
+});
+
+host.onDirectory(() => {
+  // A project change retires the host's header controls; publish them again.
+  publishedControls = null;
+  publishingControls = null;
+  statusControlsActive = false;
+  publishStatusControls();
+  rerenderIfPossible();
 });
