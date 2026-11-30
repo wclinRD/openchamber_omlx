@@ -52,6 +52,51 @@ interface OmlxSnapshotSummary {
   models_loaded: number;
 }
 
+interface RuntimeCacheModelStats {
+  id: string;
+  block_size: number;
+  indexed_blocks: number;
+  indexed_blocks_display: string;
+  has_sub_block_cache: boolean;
+  num_files: number;
+  total_size_bytes: number;
+  max_size_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  saves: number;
+  saves_persisted: number;
+  loads: number;
+  errors: number;
+  ssd_write_drops: number;
+  ssd_inline_write_fallbacks: number;
+  evict_unlink_failures: number;
+  hot_cache_hits: number;
+  hot_cache_evictions: number;
+  hot_cache_promotions: number;
+  hot_cache_promotion_failures: number;
+  gdn_checkpoint_loads: number;
+  gdn_checkpoint_walkbacks: number;
+}
+
+interface RuntimeCacheObservability {
+  base_path: string;
+  ssd_cache_dir: string;
+  ssd_cache_unavailable: boolean;
+  response_state_dir: string;
+  total_num_files: number;
+  total_size_bytes: number;
+  effective_block_sizes: number[];
+  disk_max_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  models: RuntimeCacheModelStats[];
+}
+
 interface OmlxServerStatus {
   host: string;
   port: number;
@@ -68,6 +113,7 @@ interface OmlxServerStatus {
     hard_formatted: string;
     pressure_level: string;
   };
+  runtime_cache?: RuntimeCacheObservability;
 }
 
 interface SystemStats {
@@ -160,6 +206,7 @@ if (!root) throw new Error('Missing #root');
 let prefillStatus: StatusInfo | null = null;
 let generatingStatus: StatusInfo | null = null;
 let memoryStatus: MemoryStatusInfo | null = null;
+let runtimeCacheStatus: RuntimeCacheObservability | null = null;
 let currentStatus: Snapshot | null = null;
 
 function currentModel(): string {
@@ -186,6 +233,7 @@ function refreshStatus(snapshot: Snapshot): void {
   const modelStatuses = snapshot.omlx.active_models;
   prefillStatus = null;
   generatingStatus = null;
+  runtimeCacheStatus = snapshot.omlx.runtime_cache || null;
 
   for (const m of modelStatuses) {
     if (!prefillStatus && m.prefilling.length > 0) {
@@ -371,6 +419,67 @@ function render(snapshot: Snapshot): void {
 
     rowOmlxMem.append(el('span', 'what', 'Pressure'), omlxMemMeter, omlxMemText);
     root!.append(rowOmlxMem);
+  }
+
+  // Runtime Cache Observability
+  if (runtimeCacheStatus) {
+    const cacheSection = document.createElement('div');
+    cacheSection.style.cssText = 'margin-top:12px;border-top:1px solid var(--oc-border);padding-top:8px;';
+
+    const header = el('div', '', 'Runtime Cache', [
+      el('span', 'value', `SSD ${formatBytes(runtimeCacheStatus.total_size_bytes)} / ${formatBytes(runtimeCacheStatus.disk_max_bytes)} · ${runtimeCacheStatus.total_num_files} files`),
+    ]);
+    cacheSection.append(header);
+
+    const modelsGrid = document.createElement('div');
+    modelsGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:8px;';
+    for (const m of runtimeCacheStatus.models) {
+      const card = document.createElement('div');
+      card.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:var(--oc-radius);background:color-mix(in srgb,var(--oc-fg) 4%,transparent);';
+      card.append(
+        el('div', '', m.id, []),
+        el('div', '', `${m.block_size} tks · ${m.indexed_blocks} blocks`),
+        el('div', '', `${m.num_files} files · ${formatBytes(m.total_size_bytes)}`)
+      );
+      modelsGrid.append(card);
+    }
+    cacheSection.append(modelsGrid);
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
+
+    const clearSsdBtn = document.createElement('button');
+    clearSsdBtn.style.cssText = 'padding:4px 12px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;';
+    clearSsdBtn.textContent = 'Clear SSD Cache';
+    clearSsdBtn.addEventListener('click', () => clearCacheSSD());
+    actions.append(clearSsdBtn);
+
+    const clearHotBtn = document.createElement('button');
+    clearHotBtn.style.cssText = 'padding:4px 12px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;';
+    clearHotBtn.textContent = 'Clear Hot Cache';
+    clearHotBtn.addEventListener('click', () => clearCacheHot());
+    actions.append(clearHotBtn);
+
+    cacheSection.append(actions);
+    root!.append(cacheSection);
+  }
+}
+
+async function clearCacheSSD(): Promise<void> {
+  try {
+    await host.serviceRequest({ method: 'POST', path: '/cache/clear-ssd' });
+    root!.innerHTML += `\n<span style="color:var(--oc-success)">SSD cache cleared.</span>`;
+  } catch (err) {
+    root!.innerHTML += `\n<span style="color:var(--oc-error)">Failed to clear SSD cache: ${err instanceof Error ? err.message : String(err)}</span>`;
+  }
+}
+
+async function clearCacheHot(): Promise<void> {
+  try {
+    await host.serviceRequest({ method: 'POST', path: '/cache/clear-hot' });
+    root!.innerHTML += `\n<span style="color:var(--oc-success)">Hot cache cleared.</span>`;
+  } catch (err) {
+    root!.innerHTML += `\n<span style="color:var(--oc-error)">Failed to clear Hot cache: ${err instanceof Error ? err.message : String(err)}</span>`;
   }
 }
 

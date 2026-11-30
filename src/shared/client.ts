@@ -56,6 +56,35 @@ export interface OmlxSnapshotSummary {
   models_loaded: number;
 }
 
+export interface RuntimeCacheModelStats {
+  id: string;
+  block_size: number;
+  indexed_blocks: number;
+  indexed_blocks_display: string;
+  has_sub_block_cache: boolean;
+  num_files: number;
+  total_size_bytes: number;
+  max_size_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+}
+
+export interface RuntimeCacheObservability {
+  base_path: string;
+  ssd_cache_dir: string;
+  ssd_cache_unavailable: boolean;
+  response_state_dir: string;
+  total_num_files: number;
+  total_size_bytes: number;
+  effective_block_sizes: number[];
+  disk_max_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  models: RuntimeCacheModelStats[];
+}
+
 export interface OmlxServerStatus {
   host: string;
   port: number;
@@ -72,6 +101,7 @@ export interface OmlxServerStatus {
     hard_formatted: string;
     pressure_level: string;
   };
+  runtime_cache?: RuntimeCacheObservability;
 }
 
 export interface SnapshotPoint {

@@ -126,6 +126,21 @@ async function handleStop(req: http.IncomingMessage, res: http.ServerResponse): 
   res.end(JSON.stringify({ ok: true }));
 }
 
+async function handleClearCache(req: http.IncomingMessage, res: http.ServerResponse, method: 'ssd' | 'hot'): Promise<void> {
+  hasActiveClients = true;
+  startSampling();
+  restartIdleTimer();
+
+  try {
+    const body = method === 'ssd' ? await api.clearSsdCache() : await api.clearHotCache();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, body }));
+  } catch (err) {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+  }
+}
+
 // Build a simple HTTP server for the service to run inside OpenChamber.
 server = http.createServer((req, res) => {
   const path = req.url || '/';
@@ -166,6 +181,16 @@ server = http.createServer((req, res) => {
 
   if (path === '/stop') {
     handleStop(req, res);
+    return;
+  }
+
+  if (path === '/cache/clear-ssd') {
+    handleClearCache(req, res, 'ssd');
+    return;
+  }
+
+  if (path === '/cache/clear-hot') {
+    handleClearCache(req, res, 'hot');
     return;
   }
 

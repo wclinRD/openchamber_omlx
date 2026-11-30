@@ -20,6 +20,7 @@ import type {
   AppStats,
 } from '../shared/snapshot.ts';
 import type { OmlxApi } from './omlx-api.ts';
+import type { OmlxStatsResponse } from './omlx-api.ts';
 import { HISTORY_POINTS } from '../shared/snapshot.ts';
 
 export interface RawProcess {
@@ -157,6 +158,7 @@ export class OmlxSampler {
   private lastSystemStats: SystemStats | null = null;
   private systemLastSampleAt = 0;
   private lastStats: OmlxActivityStats | null = null;
+  private lastStatsResponse: OmlxStatsResponse | null = null;
   private running = false;
   private timer: NodeJS.Timeout | null = null;
 
@@ -457,6 +459,7 @@ export class OmlxSampler {
         active_models: this.lastStats ? this.transformModels(rawModels) : [],
         summary,
         memory_pressure: this.lastStats?.active_models?.memory_pressure,
+        runtime_cache: this.lastStatsResponse?.runtime_cache,
       },
       system,
       app: this.lastAppStats ?? { rootPid: process.ppid, rootName: 'OpenChamber', cpu: 0, memory: 0 },
@@ -494,10 +497,14 @@ export class OmlxSampler {
     if (!this.running) return;
 
     try {
-      const stats = await this.api.getActivity();
-      this.lastStats = stats;
+      const [activity, stats] = await Promise.all([
+        this.api.getActivity(),
+        this.api.getStats(),
+      ]);
+      this.lastStats = activity;
+      this.lastStatsResponse = stats;
 
-      const rawModels = stats.active_models.models;
+      const rawModels = activity.active_models.models;
       const models = this.transformModels(rawModels);
       const summary = this.computeSummary(models);
 
