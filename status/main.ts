@@ -447,7 +447,7 @@ function render(snapshot: Snapshot): void {
     cacheSection.append(rowCache);
 
     const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:nowrap;';
+    actions.style.cssText = 'display:flex;justify-content:center;gap:8px;margin-top:8px;flex-wrap:nowrap;';
 
     const buttonStyle = 'padding:3px 10px;font-size:11px;border-radius:var(--oc-radius);border:1px solid var(--oc-border);background:var(--oc-bg);color:var(--oc-fg);cursor:pointer;white-space:nowrap;';
 
