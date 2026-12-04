@@ -41,7 +41,18 @@
 
 - `POST /admin/api/models/{model_id}/requests/{request_id}/abort`：中斷特定等待/prefill/generate 請求，不卸載模型。
 
-### 2.4 驗證與頭部
+### 2.4 Runtime Cache Observability 與清理 API
+
+- `GET /admin/api/stats`：回傳 `active_models`（含 `memory_pressure`）與 `runtime_cache` 物件。`runtime_cache` 提供 SSD 快取容量與熱快取統計：
+  - `base_path`、`ssd_cache_dir`、`ssd_cache_unavailable`、`response_state_dir`
+  - `total_num_files`、`total_size_bytes`、`effective_block_sizes`、`disk_max_bytes`
+  - `hot_cache_max_bytes`、`hot_cache_size_bytes`、`hot_cache_entries`
+  - `models[]`（每個模型的 SSD 快取統計）
+- `POST /admin/api/ssd-cache/clear`：清除 SSD 快取（回傳 `{ total_deleted, bytes_reclaimed, ... }`）。**需 POST**，GET 不會執行清理。
+- `POST /admin/api/hot-cache/clear`：清除熱快取（回傳 `{ cleared, entries_removed, ... }`）。**需 POST**。
+- `POST /admin/api/models/{model_id}/unload`：卸載指定模型。200 `{"status":"ok"}`（立即卸載）；202 `{"status":"unloading"}`（先中止活躍請求後卸載）；400 模型未載入；404 不存在；409 仍在載入中；503 engine pool 未初始化。
+
+### 2.5 驗證與頭部
 
 - 所有 Admin API 需 Bearer token。可在 `omlx serve --api-key xxx` 或 `~/.omlx/settings.json` 設定。
 - `/v1/chat/completions` 串流的 `X-oMLX-Request-ID` header 可與 activity 中的 `request_id` 對應。
@@ -72,6 +83,8 @@ Active Model Data -> transformed -> Snapshot / Events
    - `omlx.host`, `omlx.port`, `omlx.authenticated`
    - `omlx.active_models`: `[ { id, loaded, state, memory_used, prefilling, generating, waiting, total_active_requests, total_waiting_requests } ]`
    - `omlx.summary`: `{ total_prefilling, total_generating, total_waiting, total_active_requests, total_waiting_requests }`
+   - `omlx.memory_pressure`: `{ enabled, current_bytes, soft_bytes, hard_bytes, current_formatted, soft_formatted, hard_formatted, pressure_level }`（oMLX 服務端提供的記憶體壓力狀態）
+   - `omlx.runtime_cache`: `{ base_path, ssd_cache_dir, ssd_cache_unavailable, response_state_dir, total_num_files, total_size_bytes, effective_block_sizes, disk_max_bytes, hot_cache_max_bytes, hot_cache_size_bytes, hot_cache_entries, models }`（oMLX 服務端提供的 runtime cache 統計）
    - `history`: 歷史數據點（過去 90 次）
    - `warnings`: 若 API unreachable、未設定 key、401/503
 
@@ -138,7 +151,7 @@ export interface OmlxWaitingStatus {
 
 ### 4.1 專案位置
 
-在 `/Users/wclin/openchamber/openchamber_omlx/` 建立一個 OpenChamber extension-like 專案（與 `lmstudio_monitor` 結構相同）：
+現在整個 repo 根目錄即為 OpenChamber 擴展根目錄，已移除 `omlx-monitor/` 中間層（與 `lmstudio_monitor` 結構相同）。架構如下：
 
 ```
 /
@@ -163,39 +176,102 @@ export interface OmlxWaitingStatus {
 └── service/main.js (build 後)
 ```
 
+> 注意：`status/main.ts` 是 Status Panel 的唯一 TypeScript 來源，由 `scripts/build.ts` 編譯為 `status/main.js`。過去曾存在 `src/status/main.ts`，但與 `status/main.ts` 重複且未被使用，已移除以維持單一來源之一致性。`service/main.ts` 為 Service 來源，編譯為 `service/main.js`。
+
 ### 4.2 核心模組說明
 
 | 檔案 | 職責 |
 |---|---|
-| `omlx-api.ts` | 連接 oMLX Admin API，執行 `GET /admin/api/activity`、`GET /admin/api/stats`、`POST /admin/api/models/.../abort`，處理 Bearer key 與錯誤。 |
+| `omlx-api.ts` | 連接 oMLX Admin API，執行 `GET /admin/api/activity`、`GET /admin/api/stats`、`POST /admin/api/models/.../abort`、`POST /admin/api/models/{id}/unload`、`POST /admin/api/ssd-cache/clear`、`POST /admin/api/hot-cache/clear`，處理 Bearer key 與錯誤。 |
 | `omlx-sampler.ts` | 定期 polling，將 oMLX `active_models` 轉換為 `OmlxModelStatus[]`，計算歷史數據與警告。 |
 | `omlx-events.ts` | 管理 SSE clients，比較前後 snapshot，只推播變動的事件。 |
-| `service/main.ts` | 類似 LM Studio Monitor，處理 `/health`, `/snapshot`, `/omlx-events`, `/abort`, `/build` 等，控制 polling 啟動/停止。 |
+| `service/main.ts` | 類似 LM Studio Monitor，處理 `/health`, `/snapshot`, `/omlx-events`, `/abort`, `/model/unload`, `/cache/clear-ssd`, `/cache/clear-hot`, `/stop` 等，控制 polling 啟動/停止。 |
 | `shared/snapshot.ts` | 定義 `Snapshot`, `OmlxModelStatus`, `OmlxRequestStatus`, `LmStudioEvent`-like event types。 |
-| `panel/main.ts` / `status/main.ts` | OpenChamber SDK 組件，顯示模型卡片、prefill/generate 列表與歷史曲線。 |
+| `panel/main.ts` / `status/main.ts` | OpenChamber SDK 組件，顯示模型卡片、prefill/generate 列表、歷史曲線與 Runtime Cache 區塊（Cache 列 + Unload/Clear SSD/Clear Hot 按鈕）。 |
 
 ### 4.3 實作階段
 
 **Stage 1：API 與 Service**
-- [ ] 建立專案骨架與 `package.json`
-- [ ] 實作 `omlx-api.ts`，支援 Bearer key（從環境 `OMLX_API_KEY` 或 `~/.omlx/settings.json` 讀取）
-- [ ] 實作 `omlx-sampler.ts`，每 2 秒 poll `/admin/api/activity`
-- [ ] 實作 `service/main.ts`，提供 `/snapshot`、`/omlx-events`、`/health`
-- [ ] 編譯為 JS，測試 `/snapshot` 回傳。
+- [x] 建立專案骨架與 `package.json`
+- [x] 實作 `omlx-api.ts`，支援 Bearer key（從環境 `OMLX_API_KEY` 或 `~/.omlx/settings.json` 讀取）
+- [x] 實作 `omlx-sampler.ts`，每 2 秒 poll `/admin/api/activity`
+- [x] 實作 `service/main.ts`，提供 `/snapshot`、`/omlx-events`、`/health`
+- [x] 編譯為 JS，測試 `/snapshot` 回傳。
 
 **Stage 2：Panel & Status UI**
-- [ ] 設計面板卡片：各模型的 loaded/prefilling/generating/waiting 狀態。
-- [ ] 顯示 active request 列表（prefill progress、generated tokens、tps）。
-- [ ] 提供中斷請求按鈕（`POST /admin/api/models/.../requests/.../abort`）。
-- [ ] Status section 短報（總數、目前模型、最大 TPS）。
+- [x] 設計面板卡片：各模型的 loaded/prefilling/generating/waiting 狀態。
+- [x] 顯示 active request 列表（prefill progress、generated tokens、tps）。
+- [x] 提供中斷請求按鈕（`POST /admin/api/models/.../requests/.../abort`）。
+- [x] Status section 短報（總數、目前模型、最大 TPS）。
 
 **Stage 3：SSE Live Events**
-- [ ] 比較 snapshot，產生 `prefill-progress`、`generate-tokens`、`model-load`、`model-unload` 事件。
-- [ ] 在 panel/status 即時更新。
+- [x] 比較 snapshot，產生 `prefill-progress`、`generate-tokens`、`model-load`、`model-unload` 事件。
+- [x] 在 panel/status 即時更新。
 
 **Stage 4：整合 OpenChamber**
-- [ ] 透過 `openchamber contribute` 設定 `panel`、`statusSection`、`service`。
-- [ ] 安裝測試。
+- [x] 透過 `openchamber contribute` 設定 `panel`、`statusSection`、`service`。
+- [x] 安裝測試。
+
+**Stage 5：系統資源監控整合**
+- [x] 在 `Snapshot` 加入 `system: SystemStats`、`app: AppStats` 與 `history.system`、`history.app: Series`，維持 90 點 history
+- [x] `OmlxSampler` 加入系統 CPU/Memory/Network 採樣（參考 lmstudio_monitor，5 秒一次）
+- [x] `OmlxSampler` 加入 OpenChapper/OpenCode 進程樹採樣（`collectTree`、`computeAppStats`）與 `app`、`history.app`
+- [x] `status/main.ts` 增加 CPU/Memory/Network 三行、OpenChamber 行與線圖，以及現有 oMLX 指標
+- [x] 更新 `doc/Design.md` 記錄系統資源與 OpenChamber 行整合規範
+
+**Stage 6：Runtime Cache Observability 與模型卸載**
+- [x] `OmlxApi.getStats()` 取 `/admin/api/stats`，`runtime_cache` 合併進 `Snapshot.omlx.runtime_cache`
+- [x] `OmlxSampler` 每次 poll 後更新 `lastStatsResponse`，讓 `runtime_cache` 隨 snapshot 推送
+- [x] `omlx-api.ts` 新增 `unloadModel()`、`clearSsdCache()`、`clearHotCache()`（皆 POST，含 `postJson()`）
+- [x] `service/main.ts` 新增 `/model/unload`、`/cache/clear-ssd`、`/cache/clear-hot` 端點
+- [x] `status/main.ts` 新增 Runtime Cache 區塊：Cache 列（SSD X / Y）+ Unload/Clear SSD/Clear Hot 按鈕
+- [x] Unload 按鈕改為 header 右上角（`setStatusControls`，參考 openchamber_git Refresh 按鈕實作），舊 host 回退到 body 按鈕
+- [x] 更新 `doc/Design.md` 記錄 Runtime Cache Observability 與 Unload 整合規範
+
+---
+
+### 4.4 系統資源整合設計（Stage 5）
+
+從 lmstudio_monitor 的 `Sampler` 整合系統與 OpenChamber 資源：
+
+- **SystemStats**：`hostname`, `platform`, `release`, `arch`, `cpuModel`, `cores`, `cpu`（0~100 百分比），`load`（macOS/Linux），`memoryTotal`, `memoryUsed`, `uptimeSeconds`, `networkSpeedUp`, `networkSpeedDown`。
+- **AppStats**：`rootPid`, `rootName`, `cpu`（0~100 百分比，所有核心總和）, `memory`。從 `process.ppid` 作為 OpenChamber 根進程，從 `process.pid` 排除服務自身及其子進程後收集所有子樹記憶與 CPU。
+- **history.system**：`cpu`、`memory` 兩條數列，各 90 點（3 分鐘）；`history.app`：`cpu`、`memory` 兩條數列，各 90 點。目前 UI 顯示即時數值與 `history.app` 線圖。
+- **採樣方式**：
+  - CPU：`os.cpus()` 計算系統 CPU；各進程 CPU 由 `cpuSeconds` 前後采樣差值得出，每 2 秒一次。
+  - Memory：macOS 使用 `vm_stat`，Linux 使用 `/proc/meminfo`，均與 lmstudio_monitor 完全相同。進程記憶體來自 `ps -A -o pid=,ppid=,rss=,cputime=,tty=,comm=` 的 RSS（KB × 1024）。
+  - Network：macOS `netstat -ib`，Linux `/proc/net/dev`，計算前後采樣差值的 byte/sec，跳過 `lo0`/`lo`。
+  - **頻率**：系統資源每 5 秒採樣一次，低於 oMLX 的 2 秒週期，減少 UI 跳動；進程樹每 2 秒隨 oMLX 采樣更新。
+- **Status UI 顯示（依序）**：
+  - **OpenChamber 行**：標籤 OpenChamber，圖表為 18px 高的線圖（`mountChart`），數值格式「已用記憶體 · CPU 百分比」。提示：「Memory and CPU of OpenChamber, OpenCode, and everything they started. CPU counts 100% per core.」。
+  - **系統三行**：CPU（進度條 `var(--oc-info)`）、Memory（進度條 `var(--oc-success)`，格式「已用 / 總容量 · 記憶體使用率」）、Network（數值，無進度條）。
+  - **oMLX 四行**：Model、Prefill（進度條）、Generate、Pressure（進度條）。
+  - **Runtime Cache 區塊**：Cache 列（SSD 容量）+ 按鈕列（Clear SSD/Clear Hot，置中）；Unload 按鈕放在 header 右上角（`setStatusControls`，舊 host 回退 body 按鈕）。
+- **高度與捲動設定**：
+  - `package.json` 中 `statusSection.height` 設為 `220`（預留空間，避免首次渲染或動態調整前的子像素裁切）。實際內容高度約 200px：OpenChamber 行 18px + 7 行 × 16.8px + Runtime Cache 區塊（Cache 列 16.8px + 按鈕列 26px + 間距），含行間 margin-bottom: 3px。
+  - 行間距 `gap` 設為 `4px`，`.line` 最小高度 `12px`（OpenChamber 行因圖表 `height: 18px` 保持 18px），並在各行之間加上 `margin-bottom: 3px` 以增加垂直間距。總共 8 行，動態計算後不會產生捲動。
+  - `status/main.ts` 以 `ResizeObserver` 監聽 `root` 實際內容高度，呼叫 `host.setHeight(height)` 讓 host 依內容自動調整框架高度（`height < 1` 時略過，避免初始空 root 把框架縮到最小）。host 依 `clampStatusSectionHeight` 限制在 24–480px；超過 480px 時頁面於框架內捲動。
+
+---
+
+### 4.5 Runtime Cache Observability 與模型卸載設計（Stage 6）
+
+- **資料來源**：`GET /admin/api/stats` 的 `runtime_cache` 物件（由 `OmlxApi.getStats()` 取回，與 `getActivity()` 平行；`getStats()` 失敗時只記 warning，不影響 `/snapshot`）。`OmlxSampler` 每次 poll 後把 `runtime_cache` 合併進 snapshot，供 panel/status 顯示。
+- **Runtime Cache 區塊**：
+  - Cache 列：標籤 `Cache`，數值 `SSD <total_size_bytes> / <disk_max_bytes>`（不顯示檔案數）。
+  - 按鈕列（置中，`flex-wrap:nowrap`，11px 字體）：Clear SSD Cache、Clear Hot Cache。
+- **Unload 按鈕**：放在 Status Panel header 右上角（紅框位置），使用 host 的 `setStatusControls` 機制（同 `openchamber_git` 的 Refresh 按鈕實作）：
+  - `host.onStatusControl` 監聽 `header-unload` 事件 → 呼叫 `unloadModel()`。
+  - `publishStatusControls()` 依 signature 去重後發布 `[{ kind: 'button', id: 'header-unload', label: 'Unload', disabled: !active_models?.length }]`，發布成功後才標記 `statusControlsActive = true`。
+  - 舊 host 不支援 header 控制項時（`features.statusControls` 缺席），body 保留 Unload 按鈕（無載入模型時灰化停用）。
+  - 每次 snapshot 後重新發布，header 按鈕的 `disabled` 狀態隨載入模型更新；`onDirectory` 專案切換時清除並重新發布。
+  - Unload 目標：`active_models[0].id`（與「Model」列顯示的模型相同）。
+- **動作按鈕回應解析**：`serviceRequest` 回傳 `{ status, body: string }`（body 是字串，需 `JSON.parse`）；`service/main.ts` 回傳 `{ ok, body }` 或 `{ ok: false, error }`。UI 依實際回應顯示訊息：200 + `status:'unloading'` → `Unloading <model>...`，200 正常 → `Unloaded <model>.`，錯誤 → `Failed to ...`。
+- **端點設計**：
+  - `POST /model/unload`（body `{ modelId }`）→ `POST /admin/api/models/{id}/unload`，200 立即卸載，202 `status:'unloading'` 先中止活躍請求再卸載。
+  - `POST /cache/clear-ssd` → `POST /admin/api/ssd-cache/clear`（回傳 `total_deleted`、`bytes_reclaimed`）。
+  - `POST /cache/clear-hot` → `POST /admin/api/hot-cache/clear`（回傳 `cleared`、`entries_removed`）。
+  - 清除端點與 unload 端點皆為 POST-only，GET 不會執行對應動作。
 
 ---
 

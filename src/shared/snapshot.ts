@@ -4,6 +4,43 @@
 /** Points of history the service keeps: three minutes at one sample every two seconds. */
 export const HISTORY_POINTS = 90;
 
+/** CPU time percentages count 100 per core, as Activity Monitor and `top` do. */
+export type Percent = number;
+
+/** The root app's memory/CPU footprint under its process tree. */
+export interface AppStats {
+  rootPid: number;
+  rootName: string;
+  cpu: Percent;
+  memory: number;
+}
+
+export interface Series {
+  /** Oldest first, one point per sample. */
+  cpu: Percent[];
+  memory: number[];
+}
+
+/** System-level resource readings collected by the sampler. */
+export interface SystemStats {
+  hostname: string;
+  platform: string; // process.platform
+  release: string;
+  arch: string;
+  cpuModel: string;
+  cores: number;
+  cpu: Percent | null; // overall system CPU, 0..100
+  /** 1, 5 and 15 minute load; null on Windows. */
+  load: [number, number, number] | null;
+  memoryTotal: number;
+  memoryUsed: number;
+  uptimeSeconds: number;
+  /** Upload speed in bytes per second. */
+  networkSpeedUp: number;
+  /** Download speed in bytes per second. */
+  networkSpeedDown: number;
+}
+
 /** oMLX `/admin/api/activity` model object shape (actual fields). */
 export interface OmlxActivityModel {
   id: string;
@@ -91,12 +128,68 @@ export interface OmlxSnapshotSummary {
   models_loaded: number;
 }
 
+export interface RuntimeCacheModelStats {
+  id: string;
+  block_size: number;
+  indexed_blocks: number;
+  indexed_blocks_display: string;
+  has_sub_block_cache: boolean;
+  num_files: number;
+  total_size_bytes: number;
+  max_size_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  saves: number;
+  saves_persisted: number;
+  loads: number;
+  errors: number;
+  ssd_write_drops: number;
+  ssd_inline_write_fallbacks: number;
+  evict_unlink_failures: number;
+  hot_cache_hits: number;
+  hot_cache_evictions: number;
+  hot_cache_promotions: number;
+  hot_cache_promotion_failures: number;
+  gdn_checkpoint_loads: number;
+  gdn_checkpoint_walkbacks: number;
+}
+
+export interface RuntimeCacheObservability {
+  base_path: string;
+  ssd_cache_dir: string;
+  ssd_cache_unavailable: boolean;
+  response_state_dir: string;
+  total_num_files: number;
+  total_size_bytes: number;
+  effective_block_sizes: number[];
+  disk_max_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  models: RuntimeCacheModelStats[];
+}
+
 export interface OmlxServerStatus {
   host: string;
   port: number;
   authenticated: boolean;
   active_models: OmlxModelStatus[];
   summary: OmlxSnapshotSummary;
+  memory_pressure?: {
+    enabled: boolean;
+    current_bytes: number;
+    soft_bytes: number;
+    hard_bytes: number;
+    current_formatted: string;
+    soft_formatted: string;
+    hard_formatted: string;
+    pressure_level: string;
+  };
+  runtime_cache?: RuntimeCacheObservability;
 }
 
 export interface Warning {
@@ -108,7 +201,13 @@ export interface Snapshot {
   at: number;
   intervalMs: number;
   omlx: OmlxServerStatus;
-  history: SnapshotPoint[];
+  system: SystemStats;
+  app: AppStats;
+  history: {
+    omlx: SnapshotPoint[];
+    system: Series;
+    app: Series;
+  };
   warnings: Warning[];
 }
 

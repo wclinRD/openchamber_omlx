@@ -56,12 +56,52 @@ export interface OmlxSnapshotSummary {
   models_loaded: number;
 }
 
+export interface RuntimeCacheModelStats {
+  id: string;
+  block_size: number;
+  indexed_blocks: number;
+  indexed_blocks_display: string;
+  has_sub_block_cache: boolean;
+  num_files: number;
+  total_size_bytes: number;
+  max_size_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+}
+
+export interface RuntimeCacheObservability {
+  base_path: string;
+  ssd_cache_dir: string;
+  ssd_cache_unavailable: boolean;
+  response_state_dir: string;
+  total_num_files: number;
+  total_size_bytes: number;
+  effective_block_sizes: number[];
+  disk_max_bytes: number;
+  hot_cache_max_bytes: number;
+  hot_cache_size_bytes: number;
+  hot_cache_entries: number;
+  models: RuntimeCacheModelStats[];
+}
+
 export interface OmlxServerStatus {
   host: string;
   port: number;
   authenticated: boolean;
   active_models: OmlxModelStatus[];
   summary: OmlxSnapshotSummary;
+  memory_pressure?: {
+    enabled: boolean;
+    current_bytes: number;
+    soft_bytes: number;
+    hard_bytes: number;
+    current_formatted: string;
+    soft_formatted: string;
+    hard_formatted: string;
+    pressure_level: string;
+  };
+  runtime_cache?: RuntimeCacheObservability;
 }
 
 export interface SnapshotPoint {
@@ -87,14 +127,20 @@ export interface Snapshot {
 }
 
 // Lightweight shape check to catch malformed answers without importing all snapshot types.
-const isSnapshot = (value: unknown): value is Snapshot => isRecord(value)
-  && typeof value.at === 'number'
-  && typeof value.intervalMs === 'number'
-  && isRecord(value.omlx)
-  && isRecord(value.omlx.summary)
-  && Array.isArray((value as Snapshot).omlx.active_models)
-  && Array.isArray((value as Snapshot).history)
-  && Array.isArray((value as Snapshot).warnings);
+const isSnapshot = (value: unknown): value is Snapshot => {
+  if (!isRecord(value)) return false;
+  if (typeof value.at !== 'number' || typeof value.intervalMs !== 'number') return false;
+  if (!isRecord(value.omlx) || !isRecord(value.omlx.summary)) return false;
+  if (!Array.isArray((value as unknown as { omlx: { active_models: unknown[] } }).omlx.active_models)) return false;
+  if (!isRecord(value.history)) return false;
+  const history = value.history as unknown as { omlx: unknown[]; system: unknown };
+  if (!Array.isArray(history.omlx)) return false;
+  if (!isRecord(history.system)) return false;
+  const system = history.system as unknown as { cpu: unknown[]; memory: unknown[] };
+  if (!Array.isArray(system.cpu) || !Array.isArray(system.memory)) return false;
+  if (!Array.isArray(value.warnings)) return false;
+  return true;
+};
 
 const failureOf = (error: unknown): PollFailure => {
   if (!(error instanceof HostRequestError)) return 'unreachable';
